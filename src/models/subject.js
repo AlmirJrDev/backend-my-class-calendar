@@ -82,6 +82,14 @@ exame: {
   notaFinalMinima: { type: Number, min: 0, max: 10, default: 5 },
   pesoDaMedia: { type: Number, min: 0, max: 0.95, default: 0.5 }
 },
+// Recuperação (substitutiva): a nota dela entra no lugar da menor nota entre
+// as avaliações de `chaves` (vazio = qualquer uma). Com `soSeMaior`, só
+// substitui quando melhora. Ver gradeService.
+recuperacao: {
+  ativo: { type: Boolean, default: false },
+  chaves: { type: [String], default: [] },
+  soSeMaior: { type: Boolean, default: true }
+},
   // Configuração das aulas por dia da semana
   schedule: [
     {

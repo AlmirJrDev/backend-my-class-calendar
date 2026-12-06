@@ -3,10 +3,11 @@ const Subject      = require('../models/subject');
 const gradeService = require('../services/gradeService');
 const { filtroDeTurma } = require('../middleware/turma');
 
-/** Chaves que o aluno pode preencher: as da fórmula e, havendo exame, a do exame. */
+/** Chaves que o aluno pode preencher: as da fórmula e as do exame e da recuperação, se houver. */
 const chavesValidas = (subject) => {
   const chaves = new Set((subject.gradeFormula || []).map(i => i.key));
   if (subject.exame?.ativo) chaves.add(gradeService.CHAVE_DO_EXAME);
+  if (subject.recuperacao?.ativo) chaves.add(gradeService.CHAVE_DA_RECUPERACAO);
   return chaves;
 };
 

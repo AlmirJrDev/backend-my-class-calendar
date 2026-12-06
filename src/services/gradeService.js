@@ -20,6 +20,10 @@
  *   menos `mediaMinimaParaExame` vai para o exame; a média final é
  *   pesoDaMedia × média + (1 − pesoDaMedia) × exame, e aprova com
  *   `notaFinalMinima`. A nota do exame fica nas notas do aluno sob a chave EXAME.
+ * - Recuperação (`subject.recuperacao`): a nota da recuperação, sob a chave
+ *   REC, entra no lugar da menor nota entre as avaliações que ela pode
+ *   substituir. Tudo o mais (média, nota mínima, exame) é calculado já com a
+ *   nota trocada. Enquanto ela não sai, diz quanto é preciso tirar nela.
  */
 
 const CHAVE_DO_EXAME = 'EXAME';
@@ -41,6 +45,35 @@ const configDoExame = (exame) => {
   };
 };
 exports.configDoExame = configDoExame;
+
+const CHAVE_DA_RECUPERACAO = 'REC';
+exports.CHAVE_DA_RECUPERACAO = CHAVE_DA_RECUPERACAO;
+
+/** Configuração da recuperação com os padrões preenchidos, ou null se não houver. */
+const configDaRecuperacao = (recuperacao) => {
+  if (!recuperacao || !recuperacao.ativo) return null;
+  const chaves = (recuperacao.chaves || []).filter(Boolean);
+  return { chaves: chaves.length > 0 ? chaves : null, soSeMaior: recuperacao.soSeMaior ?? true };
+};
+exports.configDaRecuperacao = configDaRecuperacao;
+
+/**
+ * A avaliação que a recuperação substitui: a de menor nota entre as que ela
+ * pode substituir. No empate, a de maior peso, que é a que mais pesa na média.
+ * Só conta avaliação com nota: quem faltou lança 0.
+ */
+const alvoDaRecuperacao = (formula, grades, rec) => {
+  let alvo = null;
+  for (const item of formula) {
+    if (rec.chaves && !rec.chaves.includes(item.key)) continue;
+    const nota = lerNota(grades[item.key]);
+    if (nota === null) continue;
+    if (!alvo || nota < alvo.nota || (nota === alvo.nota && item.weight > alvo.item.weight)) {
+      alvo = { item, nota };
+    }
+  }
+  return alvo;
+};
 
 /**
  * Nota necessária em cada instrumento restante para chegar a `alvo`.
@@ -72,8 +105,16 @@ const distribuirNecessaria = (restantes, falta) => {
 exports.calculateGrade = (subject, gradesMap) => {
   const formula     = subject.gradeFormula;   // [{ key, label, weight, date, grupo, notaMinima }]
   const minimum     = subject.minimumGrade ?? 6.0;
-  const grades      = gradesMap || {};        // objeto simples { P1: 7.5, AD: null }
+  const lancadas    = gradesMap || {};        // objeto simples { P1: 7.5, AD: null }
   const exame       = configDoExame(subject.exame);
+  const rec         = configDaRecuperacao(subject.recuperacao);
+
+  // Com a nota da recuperação lançada, ela entra no lugar da menor; o resto da
+  // conta já usa a nota trocada.
+  const notaDaRec = rec ? lerNota(lancadas[CHAVE_DA_RECUPERACAO]) : null;
+  const alvo = rec ? alvoDaRecuperacao(formula, lancadas, rec) : null;
+  const substituiu = notaDaRec !== null && alvo !== null && (!rec.soSeMaior || notaDaRec > alvo.nota);
+  const grades = substituiu ? { ...lancadas, [alvo.item.key]: notaDaRec } : lancadas;
 
   let partialScore    = 0;  // soma(nota_i * peso_i) das notas preenchidas
   let partialWeight   = 0;  // soma dos pesos já avaliados
@@ -94,7 +135,10 @@ exports.calculateGrade = (subject, gradesMap) => {
     }
 
     const abaixoDoMinimo = filled && notaMinima !== null && grade < notaMinima;
-    return { key, label, weight, date, grupo, notaMinima, grade, filled, abaixoDoMinimo, notaNecessaria: null };
+    const item = { key, label, weight, date, grupo, notaMinima, grade, filled, abaixoDoMinimo, notaNecessaria: null };
+    // A nota que a recuperação substituiu, para mostrar a troca.
+    if (substituiu && key === alvo.item.key) item.notaOriginal = alvo.nota;
+    return item;
   });
 
   const allFilled = remainingWeight === 0;
@@ -176,6 +220,30 @@ exports.calculateGrade = (subject, gradesMap) => {
     status = 'em_andamento';
   }
 
+  // Recuperação ainda por fazer: com a média fechada e sem passar direto,
+  // quanto tirar nela para passar direto.
+  let resultadoDaRec = null;
+  if (rec) {
+    resultadoDaRec = {
+      nota: notaDaRec,
+      substitui: alvo ? alvo.item.key : null,
+      notaOriginal: alvo ? alvo.nota : null,
+      substituiu,
+      notaNecessaria: null
+    };
+    if (notaDaRec === null && allFilled && !passaDireto && alvo) {
+      // Uma nota abaixo da mínima em outra avaliação não se resolve trocando a menor.
+      const outraAbaixo = breakdown.some((i) => i.abaixoDoMinimo && i.key !== alvo.item.key);
+      const semOAlvo = partialScore - alvo.nota * alvo.item.weight;
+      const pelaMedia = (minimum - semOAlvo) / alvo.item.weight;
+      const necessaria = Math.max(0, pelaMedia, alvo.item.notaMinima ?? 0);
+      if (!outraAbaixo && necessaria <= 10) {
+        resultadoDaRec.notaNecessaria = necessaria;
+        status = 'recuperacao';
+      }
+    }
+  }
+
   // Média de cada grupo, para quem usa média de médias
   const nomesDosGrupos = [...new Set(breakdown.map((i) => i.grupo).filter(Boolean))];
   const grupos = nomesDosGrupos.map((grupo) => {
@@ -200,11 +268,12 @@ exports.calculateGrade = (subject, gradesMap) => {
     currentAverage,        // média dos já avaliados (informativo)
     neededGrade,           // nota necessária nos restantes (parte igual)
     projectedAverage,      // média final projetada se atingir a nota necessária
-    status,                // 'em_andamento' | 'aprovado' | 'reprovado' | 'reprovado_matematicamente' | 'exame'
+    status,                // 'em_andamento' | 'aprovado' | 'reprovado' | 'reprovado_matematicamente' | 'exame' | 'recuperacao'
     abaixoDoMinimo,        // alguma nota ficou abaixo da mínima do instrumento
     rumoAoExame,           // faltam notas, mas só o exame ainda aprova
     minimum,              // nota mínima para aprovação
     exame: exame ? { ...exame, ...(resultadoDoExame || { nota: null, notaNecessaria: null, mediaFinal: null }) } : null,
+    recuperacao: rec ? { ...rec, ...resultadoDaRec } : null,
     allFilled
   };
 };

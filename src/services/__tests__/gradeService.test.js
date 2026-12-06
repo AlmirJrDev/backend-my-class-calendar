@@ -310,3 +310,82 @@ describe('calculateGrade', () => {
     expect(r.breakdown[0]).toMatchObject({ key: 'P1', label: 'Prova 1', weight: 0.4 });
   });
 });
+
+describe('recuperação (substitui a menor prova)', () => {
+  const comRec = (rec = {}, extra = {}) => subject({ recuperacao: { ativo: true, ...rec }, ...extra });
+
+  it('sem recuperação ativa, nada muda e não há bloco de recuperação', () => {
+    const r = calculateGrade(subject(), { P1: 3, P2: 7, AD: 7, REC: 10 });
+    expect(r.recuperacao).toBeNull();
+    expect(r.partialScore).toBeCloseTo(5.4);
+  });
+
+  it('a nota da recuperação entra no lugar da menor e aprova', () => {
+    // P1 = 3 é a menor; REC = 8 entra no lugar: 8*0,4 + 7*0,4 + 7*0,2 = 7,4.
+    const r = calculateGrade(comRec(), { P1: 3, P2: 7, AD: 7, REC: 8 });
+    expect(r.partialScore).toBeCloseTo(7.4);
+    expect(r.status).toBe('aprovado');
+    expect(r.breakdown[0]).toMatchObject({ key: 'P1', grade: 8, notaOriginal: 3 });
+    expect(r.recuperacao).toMatchObject({ nota: 8, substitui: 'P1', notaOriginal: 3, substituiu: true });
+  });
+
+  it('antes de sair, diz quanto precisa na recuperação para passar', () => {
+    // Sem a P1: 7*0,4 + 7*0,2 = 4,2. Precisa de (6 − 4,2) / 0,4 = 4,5.
+    const r = calculateGrade(comRec(), { P1: 3, P2: 7, AD: 7 });
+    expect(r.status).toBe('recuperacao');
+    expect(r.recuperacao.notaNecessaria).toBeCloseTo(4.5);
+    expect(r.recuperacao.substitui).toBe('P1');
+  });
+
+  it('só substitui as avaliações escolhidas', () => {
+    // AD = 2 é a menor de todas, mas a recuperação só vale para P1 e P2: troca a P2.
+    const r = calculateGrade(comRec({ chaves: ['P1', 'P2'] }), { P1: 6, P2: 4, AD: 2, REC: 9 });
+    expect(r.recuperacao.substitui).toBe('P2');
+    expect(r.partialScore).toBeCloseTo(6 * 0.4 + 9 * 0.4 + 2 * 0.2);
+  });
+
+  it('nota menor na recuperação não piora a média (padrão)', () => {
+    const r = calculateGrade(comRec(), { P1: 5, P2: 5, AD: 5, REC: 2 });
+    expect(r.recuperacao.substituiu).toBe(false);
+    expect(r.partialScore).toBeCloseTo(5);
+    expect(r.status).toBe('reprovado');
+  });
+
+  it('com "só se for maior" desligado, a nota da recuperação substitui mesmo menor', () => {
+    const r = calculateGrade(comRec({ soSeMaior: false }), { P1: 5, P2: 5, AD: 5, REC: 2 });
+    expect(r.recuperacao.substituiu).toBe(true);
+    // A troca vai para a de maior peso no empate (P1, 0,4).
+    expect(r.recuperacao.substitui).toBe('P1');
+    expect(r.partialScore).toBeCloseTo(2 * 0.4 + 5 * 0.4 + 5 * 0.2);
+  });
+
+  it('quando nem 10 na recuperação aprova, não pede nota', () => {
+    // Sem a menor (P1 = 0): 1*0,4 + 1*0,2 = 0,6; precisaria de 13,5.
+    const r = calculateGrade(comRec(), { P1: 0, P2: 1, AD: 1 });
+    expect(r.recuperacao.notaNecessaria).toBeNull();
+    expect(r.status).toBe('reprovado');
+  });
+
+  it('respeita a nota mínima da avaliação substituída', () => {
+    const formula = [
+      { key: 'P1', label: 'Prova 1', weight: 0.5, notaMinima: 5 },
+      { key: 'P2', label: 'Prova 2', weight: 0.5 }
+    ];
+    // Média 6,5, mas a P1 ficou abaixo da mínima: a recuperação precisa de pelo menos 5.
+    const r = calculateGrade(comRec({}, { gradeFormula: formula }), { P1: 4, P2: 9 });
+    expect(r.status).toBe('recuperacao');
+    expect(r.recuperacao.notaNecessaria).toBe(5);
+  });
+
+  it('quem passou direto não vê pedido de recuperação', () => {
+    const r = calculateGrade(comRec(), { P1: 7, P2: 7, AD: 7 });
+    expect(r.status).toBe('aprovado');
+    expect(r.recuperacao.notaNecessaria).toBeNull();
+  });
+
+  it('com exame também, a recuperação vem antes e o exame fica calculado', () => {
+    const r = calculateGrade(comRec({}, { exame: { ativo: true } }), { P1: 3, P2: 7, AD: 7 });
+    expect(r.status).toBe('recuperacao');
+    expect(r.exame.notaNecessaria).not.toBeNull();
+  });
+});
