@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const { calcularFrequencia } = require('../services/frequenciaService');
+const { dentroDoSemestre, diaDe } = require('../services/semestreService');
 
 const attendanceSchema = new mongoose.Schema({
   userId: {
@@ -56,11 +57,7 @@ attendanceSchema.pre('save', async function(next) {
       return next(new Error('Matéria não encontrada'));
     }
     
-    const attendanceDate = new Date(this.date);
-    const startDate = new Date(subject.semesterStartDate);
-    const endDate = new Date(subject.semesterEndDate);
-    
-    if (attendanceDate < startDate || attendanceDate > endDate) {
+    if (!dentroDoSemestre(subject, diaDe(this.date))) {
       return next(new Error('A data do registro deve estar dentro do período do semestre'));
     }
     

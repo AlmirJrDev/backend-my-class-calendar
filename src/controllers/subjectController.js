@@ -1,5 +1,6 @@
 const Subject = require('../models/subject');
 const { filtroDeTurma, pertenceAoUsuario } = require('../middleware/turma');
+const { dentroDoSemestre, ehDia } = require('../services/semestreService');
 
 // @desc    Obter todas as matérias
 // @route   GET /api/subjects
@@ -261,7 +262,7 @@ exports.getWeekSchedule = async (req, res) => {
 };
 
 // @desc    Obter matérias por dia da semana
-// @route   GET /api/subjects/day/:dayOfWeek
+// @route   GET /api/subjects/day/:dayOfWeek?date=AAAA-MM-DD
 // @access  Membros da turma
 exports.getSubjectsByDay = async (req, res) => {
   try {
@@ -275,9 +276,18 @@ exports.getSubjectsByDay = async (req, res) => {
       });
     }
 
+    const { date } = req.query;
+    if (date !== undefined && !ehDia(date)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Data inválida. Use AAAA-MM-DD'
+      });
+    }
+
     const filter = { ...filtroDeTurma(req), active: true, 'schedule.dayOfWeek': day };
 
-    const subjects = await Subject.find(filter);
+    // Com a data, só as matérias em período letivo: nas férias não há aula.
+    const subjects = (await Subject.find(filter)).filter((s) => !date || dentroDoSemestre(s, date));
 
     // Organizar por período
     const daySchedule = {};
